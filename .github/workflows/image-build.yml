@@ -1,0 +1,70 @@
+name: Image build
+
+# Builds the release image the way the deployment host does and boots it once,
+# so a change that breaks the Dockerfile or the release start-up fails on the
+# pull request instead of during the rollout. The test job runs Mix on the
+# runner and never builds the image. ci.yml calls this workflow for every pull
+# request and main revision, and its deploy job waits for the result.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: build and boot the release image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the Dockerfile
+        run: docker buildx build --check .
+
+      - name: Build the release image
+        run: docker buildx build --progress plain --load --tag mcp-umbrella:ci .
+
+      # Placeholder values only. Production redirects plain HTTP, so the probes
+      # send the header a TLS-terminating proxy would.
+      - name: Boot the image and probe its health endpoints
+        run: |
+          secret="$(head -c 48 /dev/urandom | base64 | tr -d '\n')"
+          docker run --detach --name release --publish 127.0.0.1:4000:4000 \
+            --env PHX_SERVER=true --env RELEASE_DISTRIBUTION=none \
+            --env PHX_HOST=localhost --env DATA_DIR=/data \
+            --env PORT=4000 --env CONSOLE_PORT=4001 \
+            --env SECRET_KEY_BASE="$secret" \
+            --env OWNER_PASSWORD=placeholder-for-ci-only \
+            mcp-umbrella:ci
+          probe() {
+            curl --fail --silent --show-error --max-time 5 \
+              --header 'X-Forwarded-Proto: https' "http://127.0.0.1:4000$1"
+          }
+          for attempt in $(seq 1 60); do
+            if probe /health > /dev/null 2>&1; then break; fi
+            if [ "$(docker inspect --format '{{.State.Running}}' release)" != true ]; then break; fi
+            sleep 2
+          done
+          status=0
+          probe /health || status=1
+          probe /ready || status=1
+          docker exec release cat /app/gitsha || status=1
+          # The Console listens on the container's loopback only. Probe its
+          # liveness path the way the private-network sidecar's healthcheck
+          # does: with that image's wget, from inside the same network namespace.
+          sidecar="$(sed -n 's/^ *image: *\(tailscale\/tailscale:[^ ]*\) *$/\1/p' docker-compose.yml)"
+          test -n "$sidecar"
+          docker run --rm --network container:release --entrypoint wget "$sidecar" \
+            -q -T 5 -O /dev/null http://127.0.0.1:4001/healthz || status=1
+          if [ "$status" -ne 0 ]; then docker logs release; fi
+          exit "$status"

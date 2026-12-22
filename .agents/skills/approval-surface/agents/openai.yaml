@@ -1,0 +1,4 @@
+interface:
+  display_name: "Approval Surface"
+  short_description: "Build sensitive effects and approval flows"
+  default_prompt: "Use $approval-surface to implement or review a sensitive effect and its approval flow."

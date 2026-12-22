@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+
+git_dir="${1:-.git}"
+requested="${2:-unknown}"
+
+die() {
+  echo "docker-source-revision: $*" >&2
+  exit 1
+}
+
+normalize_hash() {
+  value="$(printf '%s' "$1" | tr 'A-F' 'a-f')"
+
+  case "$value" in
+    ""|*[!0-9a-f]*) return 1 ;;
+  esac
+
+  case "${#value}" in
+    8|40|64) printf '%s\n' "$value" ;;
+    *) return 1 ;;
+  esac
+}
+
+requested_hash=""
+case "$requested" in
+  ""|unknown) ;;
+  *)
+    requested_hash="$(normalize_hash "$requested")" ||
+      die "VCS_REF must be an 8-, 40-, or 64-character hexadecimal revision"
+    ;;
+esac
+
+derived_hash=""
+head_value=""
+
+if [ -r "$git_dir/HEAD" ]; then
+  IFS= read -r head_value < "$git_dir/HEAD" || [ -n "$head_value" ]
+fi
+
+case "$head_value" in
+  "ref: refs/heads/"*)
+    ref="${head_value#ref: }"
+
+    case "$ref" in
+      *".."*|*"//"*|*\\*) die "unsafe symbolic HEAD ref" ;;
+    esac
+
+    if [ -r "$git_dir/$ref" ]; then
+      IFS= read -r derived_hash < "$git_dir/$ref" || [ -n "$derived_hash" ]
+    elif [ -r "$git_dir/packed-refs" ]; then
+      while IFS=' ' read -r packed_hash packed_ref _rest; do
+        if [ "$packed_ref" = "$ref" ]; then
+          derived_hash="$packed_hash"
+          break
+        fi
+      done < "$git_dir/packed-refs"
+    fi
+    ;;
+
+  ref:\ *)
+    die "HEAD must reference refs/heads"
+    ;;
+
+  *)
+    derived_hash="$head_value"
+    ;;
+esac
+
+if [ -n "$derived_hash" ]; then
+  derived_hash="$(normalize_hash "$derived_hash")" ||
+    die "checked-out Git revision is malformed"
+fi
+
+if [ -n "$requested_hash" ] && [ -n "$derived_hash" ]; then
+  derived_prefix="$(printf '%s' "$derived_hash" | cut -c "1-${#requested_hash}")"
+
+  if [ "$requested_hash" != "$derived_prefix" ]; then
+    die "VCS_REF does not match the checked-out Git revision"
+  fi
+fi
+
+effective_hash="${derived_hash:-$requested_hash}"
+
+if [ -n "$effective_hash" ]; then
+  printf '%.8s\n' "$effective_hash"
+else
+  printf '%s\n' "unknown"
+fi

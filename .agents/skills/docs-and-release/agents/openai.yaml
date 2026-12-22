@@ -1,0 +1,4 @@
+interface:
+  display_name: "Docs and Release"
+  short_description: "Maintain Wiki docs and release workflows"
+  default_prompt: "Use $docs-and-release to update canonical documentation and validate its publication path."

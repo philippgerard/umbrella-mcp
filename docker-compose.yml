@@ -1,0 +1,279 @@
+# Dokploy Compose: the umbrella + a Tailscale sidecar.
+#
+# This is the maintainer's reference deployment, not a portable stack: it joins
+# the external `dokploy-network`, publishes no port, and expects Traefik on a
+# Dokploy host to route the public endpoint. Another host needs its own reverse
+# proxy with TLS and its own private route to the Console.
+#
+# Design A (fail-closed Console): the sidecar shares the umbrella's network
+# namespace (network_mode: service:umbrella) and `tailscale serve`s the Console,
+# which is bound to 127.0.0.1:CONSOLE_PORT, onto the tailnet at
+# https://console.<tailnet>.ts.net. The Console is therefore reachable ONLY over
+# the tailnet — never on the public internet and never from sibling containers.
+#
+# The public /mcp endpoint (:4000) is routed by Traefik via a Dokploy domain on
+# the `umbrella` service. TS_AUTHKEY / SECRET_KEY_BASE / OWNER_PASSWORD are
+# injected from Dokploy's Environment settings — never committed.
+services:
+  umbrella:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Set by trusted release automation to the reviewed short source SHA.
+        VCS_REF: ${VCS_REF:-unknown}
+    environment:
+      PHX_SERVER: "true"
+      # Clustering is disabled (DNSCluster :ignore), so run as a single non-distributed
+      # node: no EPMD, no distribution listener on the shared overlay / tailnet netns.
+      # `bin/mcp eval` (the documented recovery path) spawns its own VM and is unaffected.
+      RELEASE_DISTRIBUTION: "none"
+      PHX_HOST: ${PHX_HOST}
+      CONSOLE_HOST: ${CONSOLE_HOST:-localhost}
+      LOCAL_TZ: ${LOCAL_TZ:-}
+      # Leave false unless a single trusted proxy is the only path to PORT and
+      # replaces untrusted forwarding metadata.
+      TRUST_X_FORWARDED_FOR: ${TRUST_X_FORWARDED_FOR:-false}
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE}
+      OWNER_PASSWORD: ${OWNER_PASSWORD}
+      CONSOLE_LOGIN_CHALLENGE_CAPACITY: ${CONSOLE_LOGIN_CHALLENGE_CAPACITY:-}
+      DATA_DIR: /data
+      PORT: "4000"
+      CONSOLE_PORT: "4001"
+      # OPTIONAL extra cron actions (operator-owned JSON allowlist of command/
+      # webhook actions). Usually unset: scheduled prompts use the built-in
+      # "prompt" action (LETHE_API_URL/LETHE_API_TOKEN below). Plain
+      # {{payload}} here — this is plain Compose, NOT Swarm, so the value is not
+      # Go-template-expanded.
+      ACTIONS: ${ACTIONS:-}
+      # Approval / audit-chain notifications (ntfy / Telegram / etc.). Unset ⇒ logs
+      # only. Read by Mcp.Approvals.Notifier via runtime.exs:notify_webhook_url.
+      NOTIFY_WEBHOOK_URL: ${NOTIFY_WEBHOOK_URL:-}
+      # Wake endpoint of an optional external companion agent on a private
+      # network — enables the built-in cron "prompt" action. The LETHE_ prefix is
+      # historical. Both also settable via Console → Settings.
+      LETHE_API_URL: ${LETHE_API_URL:-}
+      LETHE_API_TOKEN: ${LETHE_API_TOKEN:-}
+      # Per-context credentials.
+      KAGI_API_KEY: ${KAGI_API_KEY:-}
+      # Last.fm scrobble archive. Both values may instead be set in Console
+      # Settings; synchronization stays disabled until both are configured.
+      LASTFM_USERNAME: ${LASTFM_USERNAME:-}
+      LASTFM_API_KEY: ${LASTFM_API_KEY:-}
+      LASTFM_ADAPTER_ENABLED: ${LASTFM_ADAPTER_ENABLED:-true}
+      LASTFM_SYNC_OVERLAP_HOURS: ${LASTFM_SYNC_OVERLAP_HOURS:-}
+      LASTFM_SYNC_MAX_PAGES: ${LASTFM_SYNC_MAX_PAGES:-}
+      LASTFM_BACKFILL_PAGES_PER_JOB: ${LASTFM_BACKFILL_PAGES_PER_JOB:-}
+      LASTFM_REQUEST_DELAY_MS: ${LASTFM_REQUEST_DELAY_MS:-}
+      CALDAV_BASE_URL: ${CALDAV_BASE_URL:-}
+      CALDAV_USERNAME: ${CALDAV_USERNAME:-}
+      CALDAV_PASSWORD: ${CALDAV_PASSWORD:-}
+      CALDAV_REQUEST_TIMEOUT_MS: ${CALDAV_REQUEST_TIMEOUT_MS:-}
+      CALDAV_MAX_RESPONSE_BYTES: ${CALDAV_MAX_RESPONSE_BYTES:-}
+      CALDAV_XML_MAX_TEXT_BYTES: ${CALDAV_XML_MAX_TEXT_BYTES:-}
+      CALDAV_XML_MAX_HEAP_WORDS: ${CALDAV_XML_MAX_HEAP_WORDS:-}
+      CALDAV_XML_PARSE_TIMEOUT_MS: ${CALDAV_XML_PARSE_TIMEOUT_MS:-}
+      # Name or URL of the VTODO calendar used when todo.sync pushes new tasks.
+      TODOS_DEFAULT_CALENDAR: ${TODOS_DEFAULT_CALENDAR:-}
+      # Location continuity + environment ingestion. Open-Meteo needs no API
+      # key for this personal/non-commercial use; these only tune inference.
+      ENVIRONMENT_SYNC_ENABLED: ${ENVIRONMENT_SYNC_ENABLED:-}
+      ENVIRONMENT_HOME_LOCATION: ${ENVIRONMENT_HOME_LOCATION:-}
+      ENVIRONMENT_TRAVEL_CALENDARS: ${ENVIRONMENT_TRAVEL_CALENDARS:-}
+      # Unset means the historical location backfill never runs. A date starts it
+      # filling the timeline forwards from there over older calendar evidence.
+      ENVIRONMENT_LOCATION_BACKFILL_FLOOR: ${ENVIRONMENT_LOCATION_BACKFILL_FLOOR:-}
+      ENVIRONMENT_RECONCILE_DAYS_BACK: ${ENVIRONMENT_RECONCILE_DAYS_BACK:-}
+      ENVIRONMENT_RECONCILE_DAYS_FORWARD: ${ENVIRONMENT_RECONCILE_DAYS_FORWARD:-}
+      # Location observation ingest credential. Clients can publish to
+      # https://<public-host>/location with this value as the Basic password.
+      LOCATION_INGEST_TOKEN: ${LOCATION_INGEST_TOKEN:-}
+      CARDDAV_BASE_URL: ${CARDDAV_BASE_URL:-}
+      CARDDAV_USERNAME: ${CARDDAV_USERNAME:-}
+      CARDDAV_PASSWORD: ${CARDDAV_PASSWORD:-}
+      CARDDAV_REQUEST_TIMEOUT_MS: ${CARDDAV_REQUEST_TIMEOUT_MS:-}
+      CARDDAV_MAX_RESPONSE_BYTES: ${CARDDAV_MAX_RESPONSE_BYTES:-}
+      CARDDAV_XML_MAX_TEXT_BYTES: ${CARDDAV_XML_MAX_TEXT_BYTES:-}
+      CARDDAV_XML_MAX_HEAP_WORDS: ${CARDDAV_XML_MAX_HEAP_WORDS:-}
+      CARDDAV_XML_PARSE_TIMEOUT_MS: ${CARDDAV_XML_PARSE_TIMEOUT_MS:-}
+      CARDDAV_MULTIGET_BATCH: ${CARDDAV_MULTIGET_BATCH:-}
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_SECRET_KEY: ${ALPACA_SECRET_KEY:-}
+      ALPACA_PAPER: ${ALPACA_PAPER:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
+      OPENROUTER_TIMEOUT_MS: ${OPENROUTER_TIMEOUT_MS:-}
+      USDA_API_KEY: ${USDA_API_KEY:-}
+      FOOD_EATBACK_CAP_KCAL: ${FOOD_EATBACK_CAP_KCAL:-}
+      OFF_USER_AGENT: ${OFF_USER_AGENT:-}
+      OFF_LANG: ${OFF_LANG:-}
+      # Email (§10.3) — generic SMTP over an app-password. Unset =
+      # the email.* tools fail closed ("not configured"). EMAIL_ALLOWED_RECIPIENTS
+      # is the global comma-separated boundary (exact addresses or @domain);
+      # unset/empty allows every valid recipient. Delegated Automation policies
+      # may further restrict auto-execution but cannot expand this boundary.
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_SMTP_RELAY: ${EMAIL_SMTP_RELAY:-}
+      EMAIL_SMTP_USERNAME: ${EMAIL_SMTP_USERNAME:-}
+      EMAIL_SMTP_PASSWORD: ${EMAIL_SMTP_PASSWORD:-}
+      EMAIL_SMTP_PORT: ${EMAIL_SMTP_PORT:-}
+      EMAIL_ALLOWED_RECIPIENTS: ${EMAIL_ALLOWED_RECIPIENTS:-}
+      EMAIL_DAILY_SEND_CAP: ${EMAIL_DAILY_SEND_CAP:-}
+      # IMAP (read + drafts). Falls back to the SMTP username/password when unset.
+      EMAIL_IMAP_HOST: ${EMAIL_IMAP_HOST:-}
+      EMAIL_IMAP_PORT: ${EMAIL_IMAP_PORT:-}
+      EMAIL_IMAP_USERNAME: ${EMAIL_IMAP_USERNAME:-}
+      EMAIL_IMAP_PASSWORD: ${EMAIL_IMAP_PASSWORD:-}
+      EMAIL_IMAP_TLS_VERIFY: ${EMAIL_IMAP_TLS_VERIFY:-}
+      EMAIL_IMAP_MAX_LINE_BYTES: ${EMAIL_IMAP_MAX_LINE_BYTES:-}
+      EMAIL_IMAP_MAX_RESPONSE_BYTES: ${EMAIL_IMAP_MAX_RESPONSE_BYTES:-}
+      EMAIL_IMAP_MAX_RESPONSE_LINES: ${EMAIL_IMAP_MAX_RESPONSE_LINES:-}
+      EMAIL_DRAFTS_MAILBOX: ${EMAIL_DRAFTS_MAILBOX:-}
+      # Exact provider folder used as positive evidence for unknown SMTP outcomes.
+      EMAIL_SENT_MAILBOX: ${EMAIL_SENT_MAILBOX:-}
+      # Opt-in email → vault sweep: attachments in this folder land in the
+      # documents vault (also settable live in Console -> Settings).
+      EMAIL_VAULT_INGEST_MAILBOX: ${EMAIL_VAULT_INGEST_MAILBOX:-}
+      # Health data-source providers (Data Sources screen). Unset client id/secret
+      # = "not configured". *_ADAPTER_ENABLED gates the scheduled Oban sync; the
+      # owner links accounts on the Console Data Sources page.
+      WHOOP_CLIENT_ID: ${WHOOP_CLIENT_ID:-}
+      WHOOP_CLIENT_SECRET: ${WHOOP_CLIENT_SECRET:-}
+      WHOOP_ADAPTER_ENABLED: ${WHOOP_ADAPTER_ENABLED:-}
+      WHOOP_LOOKBACK_DAYS: ${WHOOP_LOOKBACK_DAYS:-}
+      WHOOP_BACKFILL_DAYS: ${WHOOP_BACKFILL_DAYS:-}
+      WHOOP_SYNC_CRON: ${WHOOP_SYNC_CRON:-}
+      WITHINGS_CLIENT_ID: ${WITHINGS_CLIENT_ID:-}
+      WITHINGS_CLIENT_SECRET: ${WITHINGS_CLIENT_SECRET:-}
+      WITHINGS_ADAPTER_ENABLED: ${WITHINGS_ADAPTER_ENABLED:-}
+      WITHINGS_LOOKBACK_DAYS: ${WITHINGS_LOOKBACK_DAYS:-}
+      WITHINGS_BACKFILL_DAYS: ${WITHINGS_BACKFILL_DAYS:-}
+      WITHINGS_SYNC_CRON: ${WITHINGS_SYNC_CRON:-}
+      # Write-only bearer for versioned Apple Health companion batches. Unset
+      # keeps POST /health/apple/batches disabled with 503.
+      APPLE_HEALTH_INGEST_TOKEN: ${APPLE_HEALTH_INGEST_TOKEN:-}
+      # Write-only metadata bridge into CRM. Unset keeps the route disabled.
+      BEEPER_INGEST_TOKEN: ${BEEPER_INGEST_TOKEN:-}
+      # Parqet Connect (outbound OAuth — live reads + push-sync). Public PKCE client
+      # id (no secret). Unset = the Connect-tier tools fail closed; the local store
+      # still works. Register <PUBLIC_URL>/oauth/parqet/callback on the integration.
+      PARQET_CLIENT_ID: ${PARQET_CLIENT_ID:-}
+      PARQET_SCOPE: ${PARQET_SCOPE:-}
+      # Documents vault: out-of-band upload token (POST /upload-document, 503
+      # when unset) + the file cipher key (base64 32 bytes; unset = derived from
+      # SECRET_KEY_BASE). Originals live encrypted on their OWN volume below.
+      DOC_UPLOAD_TOKEN: ${DOC_UPLOAD_TOKEN:-}
+      DOCUMENTS_CIPHER_KEY: ${DOCUMENTS_CIPHER_KEY:-}
+      # Mistral Document AI (OCR) + first-party classification — vault content
+      # is single-vendor by owner decision (never OpenRouter).
+      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
+      # Food photos: out-of-band upload token (external side-channel) + S3
+      # archiver. Unset = upload 503s / archiver
+      # self-disables; the image GC still runs.
+      IMAGE_UPLOAD_TOKEN: ${IMAGE_UPLOAD_TOKEN:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    volumes:
+      - umbrella-data:/data
+      # Vault originals get their own volume (nested mount over /data) so the
+      # document corpus is separable from the DBs for backup/retention. Files
+      # are AES-256-GCM-encrypted at rest (Mcp.Documents.Store).
+      - umbrella-documents:/data/documents
+    networks: [dokploy-network]
+    restart: unless-stopped
+
+  tailscale:
+    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    entrypoint: ["/bin/sh", "/config/watchdog.sh"]
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_AUTH_ONCE: "true"            # persisted state survives watchdog restarts
+      TS_HOSTNAME: console            # tailnet node -> console.<tailnet>.ts.net
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"           # kernel networking (real tailscale0 iface)
+      TS_SERVE_CONFIG: /config/serve.json
+      # containerboot's supported health endpoint plus a conservative watchdog.
+      # Docker marks failed healthchecks but does not restart an unhealthy service;
+      # the watchdog terminates containerboot after sustained failures so the
+      # existing unless-stopped policy performs the recovery.
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: "127.0.0.1:9002"
+      MCP_TS_WATCHDOG_STARTUP_GRACE_SECONDS: ${MCP_TS_WATCHDOG_STARTUP_GRACE_SECONDS:-60}
+      MCP_TS_WATCHDOG_INTERVAL_SECONDS: ${MCP_TS_WATCHDOG_INTERVAL_SECONDS:-30}
+      MCP_TS_WATCHDOG_FAILURE_THRESHOLD: ${MCP_TS_WATCHDOG_FAILURE_THRESHOLD:-3}
+      MCP_TS_WATCHDOG_WINDOW_SECONDS: ${MCP_TS_WATCHDOG_WINDOW_SECONDS:-180}
+      MCP_TS_WATCHDOG_DERP_THRESHOLD: ${MCP_TS_WATCHDOG_DERP_THRESHOLD:-12}
+      MCP_TS_WATCHDOG_ENDPOINT_TIMEOUT_THRESHOLD: ${MCP_TS_WATCHDOG_ENDPOINT_TIMEOUT_THRESHOLD:-3}
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+      - ./tailscale/watchdog.sh:/config/watchdog.sh:ro
+    devices:
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    network_mode: service:umbrella    # share the umbrella's netns -> reach 127.0.0.1:4001
+    depends_on: [umbrella]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -T 5 -O /dev/null http://127.0.0.1:9002/healthz && wget -q -T 5 -O /dev/null http://127.0.0.1:4001/healthz && tailscale serve status --json | grep -Fq http://127.0.0.1:4001",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+
+  # Manual, one-shot migration gate. This profile is inert during normal
+  # deploys and may only read the existing SQLite volume. Every temporary copy,
+  # including Mix/SQLite state, lives in the container-private tmpfs.
+  health-replay:
+    profiles: [health-replay]
+    image: mcp-umbrella-health-replay:${VCS_REF:-unknown}
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: health-replay
+      args:
+        VCS_REF: ${VCS_REF:-unknown}
+    environment:
+      MCP_HEALTH_REPLAY_JOB: "1"
+      MCP_HEALTH_REPLAY_EXPECTED_REVISION: ${VCS_REF:-unknown}
+      HOME: /work
+      MIX_HOME: /work/mix
+      HEX_HOME: /work/hex
+      TMPDIR: /work
+      SQLITE_TMPDIR: /work
+      ERL_CRASH_DUMP: /dev/null
+      ERL_LIBS: /app/_build/prod/lib
+    volumes:
+      - umbrella-data:/source:ro
+    tmpfs:
+      - /work:rw,noexec,nosuid,nodev,size=8589934592,mode=0700,uid=65534,gid=0
+    network_mode: none
+    read_only: true
+    user: "65534:0"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 10g
+    oom_score_adj: 1000
+    cpus: 2.0
+    init: true
+    stop_grace_period: 30s
+    restart: "no"
+
+networks:
+  dokploy-network:
+    external: true
+
+volumes:
+  umbrella-data:
+  umbrella-documents:
+  tailscale-state:

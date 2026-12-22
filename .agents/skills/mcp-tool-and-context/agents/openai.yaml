@@ -1,0 +1,4 @@
+interface:
+  display_name: "MCP Tool and Context"
+  short_description: "Implement MCP contexts, tools, and core changes"
+  default_prompt: "Use $mcp-tool-and-context to implement a bounded MCP context or tool change with focused tests."

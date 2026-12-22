@@ -1,0 +1,42 @@
+# Dependabot version updates. Security *alerts* are enabled separately in the repo
+# settings; this file adds scheduled version-bump PRs. Grouped + weekly to keep noise
+# down for a solo maintainer. Docker images are tag-and-digest pinned; update PRs
+# make a registry change explicit instead of letting a mutable tag move at runtime.
+# The Docker ecosystem updater does not manage the executable Hex/Rebar artifact
+# ARGs in Dockerfile; update their coupled version/build/checksum tuples with the
+# reviewed procedure in docs/wiki/Deployment.md, especially after a builder bump.
+version: 2
+updates:
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: '0 5 * * *'
+    allow:
+      - dependency-name: tailscale/tailscale
+    open-pull-requests-limit: 1
+
+  - package-ecosystem: mix
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      hex:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        patterns: ["*"]

@@ -1,0 +1,66 @@
+# The directory Mix will write compiled artifacts to.
+/_build/
+
+# If you run "mix test --cover", coverage assets end up here.
+/cover/
+
+# The CI coverage-floor step writes this from `mix coveralls`.
+/coverage.txt
+
+# The directory Mix downloads your dependencies sources to.
+/deps/
+
+# Where 3rd-party dependencies like ExDoc output generated docs.
+/doc/
+
+# Ignore .fetch files in case you like to edit your project deps locally.
+/.fetch
+
+# If the VM crashes, it generates a dump, let's ignore it too.
+erl_crash.dump
+
+# Also ignore archive artifacts (built via "mix archive.build").
+*.ez
+
+# Temporary files, for example, from tests.
+/tmp/
+
+
+# Database files
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Local environment, credentials, and data exports. Keep the public example
+# trackable while failing closed for developer-specific variants.
+.env
+.env.*
+/.env.agentbox
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.provisionprofile
+*.mobileprovision
+*.jks
+*.keystore
+*.kdbx
+id_rsa
+id_ed25519
+id_ecdsa
+*.sql
+*.dump
+*.backup
+*.bak
+
+# Xcode user/session state and local build products.
+xcuserdata/
+*.xcuserstate
+clients/apple_health_companion/UmbrellaHealthCompanion.xcodeproj/project.xcworkspace/
+DerivedData/
+*.xcarchive
+*.dmg
+.DS_Store

@@ -1,0 +1,231 @@
+name: CI
+
+# Runs the umbrella test suite + supply-chain checks on every push to main and every
+# PR, so a red change can't silently ship. Pure-Elixir + embedded SQLite, so no service
+# containers are needed. On a green push to main, one job publishes docs/wiki and
+# another triggers Dokploy, so both derived surfaces are gated on the tests. The
+# deployment and its daily audit run only where a repository opts in.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact main revision to validate and deploy
+        required: true
+        type: string
+  schedule:
+    - cron: '17 7 * * *'
+
+concurrency:
+  group: ci-${{ github.event_name == 'schedule' && 'audit' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'schedule'
+    name: compile · format · test · coverage · security
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: test
+    steps:
+      # Actions pinned to commit SHAs (supply-chain: a moved tag can't run new code).
+      # Dependabot's github-actions updater keeps the SHAs current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Bind dispatched validation to its exact main revision
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          fi
+
+      - name: Set up Elixir/OTP
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          # Exact versions, matching the Dockerfile's builder image. Without
+          # strict matching "29.2" would also select a later 29.2.x.
+          version-type: strict
+          elixir-version: "1.20.5"
+          otp-version: "29.2"
+
+      - name: Cache deps and _build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps
+            _build
+          # The toolchain is part of the key so that a version change compiles
+          # from scratch instead of reusing files built by the previous one.
+          key: ${{ runner.os }}-otp-29.2-elixir-1.20.5-mix-${{ hashFiles('**/mix.lock') }}
+          restore-keys: ${{ runner.os }}-otp-29.2-elixir-1.20.5-mix-
+
+      - name: Install dependencies
+        run: mix deps.get
+
+      # Use Hex's live advisory data. The older third-party `mix deps.audit`
+      # database can lag newly published Erlang Ecosystem Foundation advisories.
+      - name: Audit dependencies
+        run: mix hex.audit
+
+      # Fails when a dependency was added, removed, or relicensed without
+      # THIRD_PARTY_LICENSES.md being regenerated, or when a package uses a
+      # licence that has not been reviewed. A copyright notice that a version
+      # update reworded only warns here, so an automated update is not blocked
+      # by a changed year; the publication procedure runs the strict check.
+      - name: Check third-party licence list
+        run: node scripts/third-party-licenses.mjs --check --notices=warn
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Build production assets
+        run: mix assets.deploy
+
+      - name: Check formatting
+        run: mix format --check-formatted
+
+      - name: Check for unused deps
+        run: mix deps.unlock --check-unused
+
+      # Phoenix static analysis. The current findings are triaged as false-positives /
+      # accepted (Sobelow cannot recognize the custom nonce CSP plug; all dynamic HTML
+      # goes through esc/1; the flagged File.read is a Plug.Upload temp path) and
+      # baselined in apps/mcp_web/.sobelow-skips, so this fails only on NEW findings.
+      - name: Security scan (sobelow)
+        run: mix sobelow --root apps/mcp_web --exit Low --skip
+
+      - name: Run tests with coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          mix coveralls | tee coverage.txt
+
+      # excoveralls' own minimum_coverage is silently ignored in this umbrella, so
+      # enforce a floor by parsing the domain-app [TOTAL] line instead. Parse failure
+      # warns (never falsely fails CI); a real drop below the floor fails the build.
+      - name: Enforce domain coverage floor
+        run: |
+          pct=$(grep -oE '\[TOTAL\][[:space:]]+[0-9]+' coverage.txt | grep -oE '[0-9]+' | head -1 || true)
+          if [ -z "$pct" ]; then
+            echo "::warning::could not parse coverage total; skipping floor check"
+            exit 0
+          fi
+          echo "mcp domain line coverage: ${pct}%"
+          test "$pct" -ge 85 || { echo "::error::mcp domain coverage ${pct}% is below the 85% floor"; exit 1; }
+
+  # Publish the version-controlled Wiki source only after validation and only for
+  # the final main revision. PR jobs remain read-only. The short-lived repository
+  # token is scoped to this job and needs no owner PAT or persistent runner login.
+  # Skipped where the repository has its Wiki feature turned off, so a fork or a
+  # copy that does not publish a Wiki stays green.
+  publish_wiki:
+    name: publish wiki (gated on tests)
+    needs: [test, tailscale]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.event.repository.has_wiki
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Publish docs/wiki
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: scripts/publish-wiki --publish
+
+  # Gated, serialized deployment. The lifecycle classifies cumulative source
+  # changes against the last verified runtime and confirms the private endpoint.
+  #
+  # Deployment is opt-in per repository: the job runs only where the repository
+  # variable DEPLOY_ENABLED is 'true' (a configured DOKPLOY_COMPOSE_ID variable
+  # also enables it, so an existing variable-based setup keeps deploying). A
+  # fork or a copy without deployment configuration skips it.
+  #
+  # Each target is read from a secret first and from a variable second. GitHub
+  # masks secrets in logs but prints variables in every step's environment, and
+  # the logs of a public repository are readable by anyone: store the targets
+  # as secrets there.
+  deploy:
+    name: deploy (gated on tests)
+    needs: [test, tailscale, image]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (vars.DEPLOY_ENABLED == 'true' || vars.DOKPLOY_COMPOSE_ID != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Deploy and verify the exact revision
+        env:
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL || vars.DOKPLOY_URL }}
+          DOKPLOY_COMPOSE_ID: ${{ secrets.DOKPLOY_COMPOSE_ID || vars.DOKPLOY_COMPOSE_ID }}
+          DOKPLOY_TAILSCALE_SCHEDULE_ID: ${{ secrets.DOKPLOY_TAILSCALE_SCHEDULE_ID || vars.DOKPLOY_TAILSCALE_SCHEDULE_ID }}
+          TAILSCALE_PEER_PROJECT: ${{ secrets.TAILSCALE_PEER_PROJECT || vars.TAILSCALE_PEER_PROJECT }}
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: node scripts/tailscale/ci.mjs deploy
+
+  # Builds the release image and boots it once. A failure blocks the deployment.
+  image:
+    name: release image
+    if: github.event_name != 'schedule'
+    uses: ./.github/workflows/image-build.yml
+
+  tailscale:
+    name: Tailscale lifecycle
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: node --test scripts/tailscale/*.test.mjs
+      - run: node scripts/tailscale/ci.mjs validate
+
+  # Same opt-in and the same secret-first targets as the deploy job.
+  tailscale_audit:
+    name: Audit deployed Tailscale
+    if: github.event_name == 'schedule' && (vars.DEPLOY_ENABLED == 'true' || vars.DOKPLOY_COMPOSE_ID != '')
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Verify private service and stable-image freshness
+        env:
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL || vars.DOKPLOY_URL }}
+          DOKPLOY_COMPOSE_ID: ${{ secrets.DOKPLOY_COMPOSE_ID || vars.DOKPLOY_COMPOSE_ID }}
+          DOKPLOY_TAILSCALE_AUDIT_SCHEDULE_ID: ${{ secrets.DOKPLOY_TAILSCALE_AUDIT_SCHEDULE_ID || vars.DOKPLOY_TAILSCALE_AUDIT_SCHEDULE_ID }}
+          TAILSCALE_PEER_PROJECT: ${{ secrets.TAILSCALE_PEER_PROJECT || vars.TAILSCALE_PEER_PROJECT }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/tailscale/ci.mjs audit

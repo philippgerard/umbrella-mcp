@@ -1,0 +1,106 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  echo "usage: scripts/publish-wiki --check|--publish" >&2
+}
+
+die() {
+  echo "publish-wiki: $*" >&2
+  exit 1
+}
+
+if [ "$#" -ne 1 ]; then
+  usage
+  exit 2
+fi
+
+mode="$1"
+case "$mode" in
+  --check|--publish) ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
+
+command -v git >/dev/null 2>&1 || die "git is required"
+command -v gh >/dev/null 2>&1 || die "gh is required"
+
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" ||
+  die "run this from inside a git repository"
+
+docs_dir="$repo_root/docs/wiki"
+[ -f "$docs_dir/Home.md" ] || die "docs/wiki/Home.md is required"
+
+name_with_owner="$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" ||
+  die "could not resolve repository with gh"
+
+repo_url="$(gh repo view --json url --jq .url 2>/dev/null)" ||
+  die "could not resolve repository URL with gh"
+
+[ -n "$name_with_owner" ] || die "empty repository name"
+[ -n "$repo_url" ] || die "empty repository URL"
+
+wiki_url="${repo_url}.wiki.git"
+tmp_parent="${TMPDIR:-/tmp}"
+tmp_dir="$(mktemp -d "$tmp_parent/publish-wiki.XXXXXX")" ||
+  die "could not create temporary directory"
+
+cleanup() {
+  if [ -n "${tmp_dir:-}" ] &&
+     [ -d "$tmp_dir" ] &&
+     [ "$tmp_dir" != "/" ] &&
+     [ "$tmp_dir" != "$repo_root" ]; then
+    rm -rf "$tmp_dir"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
+
+clone_dir="$tmp_dir/wiki"
+
+git -c credential.helper= -c "credential.helper=!gh auth git-credential" \
+  clone "$wiki_url" "$clone_dir" >/dev/null 2>&1 ||
+  die "could not clone the GitHub Wiki"
+
+[ -d "$clone_dir/.git" ] || die "refusing to operate on clone without .git"
+[ "$clone_dir" != "/" ] || die "refusing unsafe clone path"
+[ "$clone_dir" != "$repo_root" ] || die "refusing to operate on repository root"
+
+find "$clone_dir" -maxdepth 1 -type f -name "*.md" -exec rm -f {} \;
+
+for source_file in "$docs_dir"/*.md; do
+  [ -e "$source_file" ] || die "docs/wiki contains no Markdown files"
+  case "$(basename "$source_file")" in
+    README.md) continue ;;
+  esac
+  cp "$source_file" "$clone_dir/"
+done
+
+(
+  cd "$clone_dir"
+
+  if git diff --quiet -- . && [ -z "$(git ls-files --others --exclude-standard)" ]; then
+    echo "Wiki is already in sync with docs/wiki."
+    exit 0
+  fi
+
+  if [ "$mode" = "--check" ]; then
+    echo "Wiki differs from docs/wiki:" >&2
+    git status --short >&2
+    git diff --stat -- >&2
+    exit 1
+  fi
+
+  git add -- .
+
+  if git diff --cached --quiet --; then
+    echo "Wiki is already in sync with docs/wiki."
+    exit 0
+  fi
+
+  git commit -m "docs(wiki): sync project documentation" >/dev/null
+  git -c credential.helper= -c "credential.helper=!gh auth git-credential" \
+    push >/dev/null
+  echo "Published docs/wiki to the GitHub Wiki."
+)

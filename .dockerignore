@@ -1,0 +1,78 @@
+# Keep the Docker build context lean and free of local state. The application
+# stages COPY only their explicit build inputs. The isolated provenance stage also
+# sees the filtered context so it can resolve the checked-out revision from the
+# narrow non-secret Git allowlist below. Everything else is rebuilt in the image
+# or must never be shipped into an image layer.
+
+# Build artifacts / fetched deps (rebuilt in the image)
+_build/
+deps/
+**/_build/
+**/deps/
+**/cover/
+**/doc/
+**/.fetch
+**/tmp/
+coverage.txt
+**/coverage.txt
+**/*.tar
+
+# Local per-context SQLite databases + WAL/SHM sidecars (never ship data)
+*.db
+*.db-*
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# BEAM crash dumps — can contain in-memory secrets
+erl_crash.dump
+
+# Node / asset tooling (assets are compiled inside the image)
+**/node_modules/
+
+# VCS, CI, editor/tooling, and OS state. A fresh Git clone keeps HEAD and its
+# checked-out branch under refs/heads; expose only those two non-secret inputs to
+# the provenance stage. In particular, .git/config (which may contain an
+# authenticated remote URL), objects, logs, hooks, and all other Git state remain
+# excluded.
+.git
+.git/
+!.git/
+.git/*
+!.git/HEAD
+!.git/refs/
+.git/refs/*
+!.git/refs/heads/
+!.git/refs/heads/**
+.github/
+.elixir_ls/
+.omc/
+.DS_Store
+**/.DS_Store
+
+# Local environment, credentials, and exports. Docker does not honor .gitignore,
+# so deny these independently even when they are untracked.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+id_rsa
+id_ed25519
+id_ecdsa
+*.sql
+*.dump
+*.backup
+*.bak
+
+# Docs (not part of the build)
+*.md
+!apps/mcp/priv/skills/umbrella-provider-diagnostics/SKILL.md

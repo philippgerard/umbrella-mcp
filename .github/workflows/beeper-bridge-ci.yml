@@ -1,0 +1,257 @@
+name: Beeper Bridge CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Main pushes use immutable per-commit groups, so an unrelated later push cannot
+# cancel the only native validation for an earlier bridge change. PR updates may
+# cancel their own superseded run.
+concurrency:
+  group: beeper-bridge-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: scope macOS Beeper bridge CI
+    runs-on: ubuntu-latest
+    outputs:
+      beeper_bridge: ${{ steps.scope.outputs.beeper_bridge }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect native bridge changes
+        id: scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PUSH_HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          case "$EVENT_NAME" in
+            pull_request)
+              base_sha="$PR_BASE_SHA"
+              head_sha="$PR_HEAD_SHA"
+              ;;
+            push)
+              base_sha="$PUSH_BASE_SHA"
+              head_sha="$PUSH_HEAD_SHA"
+              ;;
+            *)
+              echo "::error::unsupported event for bridge change detection: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+          sha_pattern='^[0-9a-f]{40}$'
+          if [[ ! "$base_sha" =~ $sha_pattern ]] || [[ ! "$head_sha" =~ $sha_pattern ]]; then
+            echo "::error::invalid base or head revision for bridge change detection"
+            exit 1
+          fi
+
+          if [[ "$base_sha" == "0000000000000000000000000000000000000000" ]]; then
+            base_sha="$(git hash-object -t tree /dev/null)"
+          else
+            git cat-file -e "${base_sha}^{commit}"
+          fi
+          git cat-file -e "${head_sha}^{commit}"
+
+          case "$EVENT_NAME" in
+            pull_request)
+              diff_revisions=("${base_sha}...${head_sha}")
+              ;;
+            push)
+              diff_revisions=("$base_sha" "$head_sha")
+              ;;
+          esac
+
+          changed_paths="${RUNNER_TEMP:?}/beeper-bridge-changed-paths"
+          git diff --no-renames --name-only -z "${diff_revisions[@]}" -- >"$changed_paths"
+
+          beeper_bridge=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .github/workflows/beeper-bridge-ci.yml | \
+              .github/workflows/beeper-bridge-release.yml | \
+              clients/beeper_bridge/Package.swift | \
+              clients/beeper_bridge/Package.resolved | \
+              clients/beeper_bridge/AppHost/* | \
+              clients/beeper_bridge/Sources/* | \
+              clients/beeper_bridge/Tests/* | \
+              clients/beeper_bridge/UmbrellaBeeperBridgeApp.xcodeproj/*)
+                beeper_bridge=true
+                ;;
+            esac
+          done <"$changed_paths"
+
+          printf 'beeper_bridge=%s\n' "$beeper_bridge" >>"$GITHUB_OUTPUT"
+
+  beeper_bridge:
+    name: macOS Beeper bridge · package · app bundle
+    needs: changes
+    if: needs.changes.outputs.beeper_bridge == 'true'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Configure native build path
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'BEEPER_DERIVED_DATA=%s\n' \
+            "${RUNNER_TEMP:?}/UmbrellaBeeperBridgeApp-derived-data" \
+            >>"${GITHUB_ENV:?}"
+
+      - name: Build native bridge (warnings as errors)
+        run: swift build --package-path clients/beeper_bridge -Xswiftc -warnings-as-errors
+
+      - name: Test native bridge (warnings as errors)
+        run: swift test --package-path clients/beeper_bridge -Xswiftc -warnings-as-errors
+
+      - name: Build unsigned native app bundle (warnings as errors)
+        run: |
+          xcodebuild \
+            -project clients/beeper_bridge/UmbrellaBeeperBridgeApp.xcodeproj \
+            -scheme UmbrellaBeeperBridgeMacApp \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$BEEPER_DERIVED_DATA" \
+            CODE_SIGNING_ALLOWED=NO \
+            CONFIGURATION_BUILD_DIR="$BEEPER_DERIVED_DATA/Build/Products/Release" \
+            build
+
+      - name: Verify unsigned app bundle policy
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import plistlib
+          import subprocess
+          import tempfile
+
+          app = Path(os.environ["BEEPER_DERIVED_DATA"]) / "Build/Products/Release/UmbrellaBeeperBridgeApp.app"
+          info_path = app / "Contents/Info.plist"
+          icon_path = app / "Contents/Resources/AppIcon.icns"
+          privacy_path = app / "Contents/Resources/PrivacyInfo.xcprivacy"
+          executable_path = app / "Contents/MacOS/UmbrellaBeeperBridgeApp"
+          entitlements_path = Path("clients/beeper_bridge/AppHost/UmbrellaBeeperBridgeApp.entitlements")
+
+          assert app.is_dir(), f"missing app bundle: {app}"
+          assert executable_path.is_file(), f"missing app executable: {executable_path}"
+          assert icon_path.is_file(), f"missing app icon: {icon_path}"
+          assert privacy_path.is_file(), f"missing privacy manifest: {privacy_path}"
+          assert not (app / "Contents/_CodeSignature").exists(), "CI bundle must remain unsigned"
+
+          bundle_files = {
+              path.relative_to(app).as_posix()
+              for path in app.rglob("*")
+              if path.is_file()
+          }
+          assert bundle_files == {
+              "Contents/Info.plist",
+              "Contents/MacOS/UmbrellaBeeperBridgeApp",
+              "Contents/PkgInfo",
+              "Contents/Resources/AppIcon.icns",
+              "Contents/Resources/PrivacyInfo.xcprivacy",
+          }, f"unexpected app bundle files: {sorted(bundle_files)}"
+
+          with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temporary:
+              iconset = Path(temporary) / "AppIcon.iconset"
+              subprocess.run(
+                  ["iconutil", "--convert", "iconset", "--output", str(iconset), str(icon_path)],
+                  check=True,
+              )
+              sizes = {"16x16", "32x32", "128x128", "256x256", "512x512"}
+              expected_icon_files = {f"icon_{size}.png" for size in sizes} | {
+                  f"icon_{size}{chr(64)}2x.png" for size in sizes
+              }
+              assert {path.name for path in iconset.iterdir()} == expected_icon_files
+
+          signature = subprocess.run(
+              ["codesign", "--display", "--verbose=4", str(app)],
+              capture_output=True,
+              check=False,
+              text=True,
+          )
+          assert signature.returncode == 0, signature.stderr
+          assert "Signature=adhoc" in signature.stderr
+          assert "linker-signed" in signature.stderr
+          assert "TeamIdentifier=not set" in signature.stderr
+          assert "Sealed Resources=none" in signature.stderr
+
+          effective_entitlements = subprocess.run(
+              ["codesign", "--display", "--entitlements", "-", str(app)],
+              capture_output=True,
+              check=False,
+              text=True,
+          )
+          assert effective_entitlements.returncode == 0, effective_entitlements.stderr
+          assert effective_entitlements.stdout.strip() == ""
+          assert "<plist" not in effective_entitlements.stderr
+          assert "get-task-allow" not in (
+              effective_entitlements.stdout + effective_entitlements.stderr
+          )
+
+          with info_path.open("rb") as handle:
+              info = plistlib.load(handle)
+          assert info["CFBundleIconFile"] == "AppIcon"
+          assert info["CFBundleExecutable"] == "UmbrellaBeeperBridgeApp"
+          assert info["CFBundleIdentifier"] == "dev.umbrella.beeper-bridge"
+          assert info["CFBundlePackageType"] == "APPL"
+          assert info["CFBundleShortVersionString"] == "0.1.0"
+          assert info["CFBundleVersion"] == "1"
+          assert info["LSApplicationCategoryType"] == "public.app-category.utilities"
+          assert info["LSUIElement"] is True
+          assert info["LSMinimumSystemVersion"] == "14.0"
+          assert info["NSAppTransportSecurity"] == {"NSAllowsLocalNetworking": True}
+
+          with privacy_path.open("rb") as handle:
+              privacy = plistlib.load(handle)
+          assert privacy == {
+              "NSPrivacyCollectedDataTypes": [],
+              "NSPrivacyTracking": False,
+              "NSPrivacyTrackingDomains": [],
+          }
+
+          with entitlements_path.open("rb") as handle:
+              entitlements = plistlib.load(handle)
+          assert entitlements == {
+              "keychain-access-groups": [
+                  "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)"
+              ],
+              "com.apple.security.app-sandbox": True,
+              "com.apple.security.network.client": True,
+          }
+          assert "com.apple.security.get-task-allow" not in entitlements
+          PY
+
+      - name: Verify release build settings
+        run: |
+          xcodebuild \
+            -project clients/beeper_bridge/UmbrellaBeeperBridgeApp.xcodeproj \
+            -scheme UmbrellaBeeperBridgeMacApp \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            -showBuildSettings > "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+CODE_SIGN_ENTITLEMENTS = AppHost/UmbrellaBeeperBridgeApp.entitlements$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+ENABLE_APP_SANDBOX = YES$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+ENABLE_HARDENED_RUNTIME = YES$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+MACOSX_DEPLOYMENT_TARGET = 14.0$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+MARKETING_VERSION = 0.1.0$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+CURRENT_PROJECT_VERSION = 1$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+PRODUCT_BUNDLE_IDENTIFIER = dev.umbrella.beeper-bridge$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"
+          grep -qE '^[[:space:]]+SWIFT_TREAT_WARNINGS_AS_ERRORS = YES$' "$BEEPER_DERIVED_DATA/release-build-settings.txt"

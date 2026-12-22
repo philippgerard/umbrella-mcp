@@ -1,0 +1,3 @@
+/.github/CODEOWNERS @philippgerard
+/.github/workflows/ @philippgerard
+/clients/beeper_bridge/scripts/validate-release-version.sh @philippgerard

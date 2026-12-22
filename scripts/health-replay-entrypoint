@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+umask 077
+
+: "${ERL_LIBS:?ERL_LIBS is required}"
+
+set +e
+timeout --foreground --signal=TERM --kill-after=30s 7200s elixir -e '
+  Mix.start()
+  Mix.env(:prod)
+  status = Mcp.Health.Replay.ProductionCLI.main(System.argv())
+  System.halt(status)
+' -- "$@"
+replay_exit=$?
+set -e
+
+case "$replay_exit" in
+  124|137)
+    printf '%s\n' \
+      '{"code":"production_replay_timeout","schema_version":1,"status":"failed"}' >&2
+    exit 1
+    ;;
+  *)
+    exit "$replay_exit"
+    ;;
+esac

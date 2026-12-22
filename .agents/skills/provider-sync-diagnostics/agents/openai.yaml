@@ -1,0 +1,4 @@
+interface:
+  display_name: "Provider Sync Diagnostics"
+  short_description: "Diagnose provider sync and reconciliation"
+  default_prompt: "Use $provider-sync-diagnostics to diagnose a provider sync or reconciliation failure from current evidence."

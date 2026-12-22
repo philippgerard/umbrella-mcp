@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="mcp console">
+  <!-- terminal tile -->
+  <rect width="512" height="512" rx="112" fill="#23261f"/>
+  <rect x="6" y="6" width="500" height="500" rx="106" fill="none" stroke="#000000" stroke-opacity="0.28" stroke-width="3"/>
+
+  <!-- prompt: chevron + cursor underscore, phosphor green -->
+  <path d="M165 214 L258 292 L165 370" fill="none" stroke="#46d17f" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M300 360 L394 360" fill="none" stroke="#46d17f" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- live status dot, top-right -->
+  <circle cx="388" cy="150" r="64" fill="none" stroke="#46d17f" stroke-opacity="0.22" stroke-width="12"/>
+  <circle cx="388" cy="150" r="42" fill="#46d17f"/>
+</svg>

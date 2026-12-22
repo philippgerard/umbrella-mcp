@@ -1,0 +1,2 @@
+"CFBundleDisplayName" = "Umbrella Health";
+"NSHealthShareUsageDescription" = "Umbrella Health reads selected HealthKit data to transfer it securely to your private Umbrella server.";

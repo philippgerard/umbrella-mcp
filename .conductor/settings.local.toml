@@ -1,0 +1,19 @@
+"$schema" = "https://conductor.build/schemas/settings.repo.schema.json"
+
+[scripts]
+setup = "mix setup"
+archive = "true"
+run_mode = "nonconcurrent"
+
+[scripts.run.dev]
+command = "mix phx.server"
+default = true
+icon = "play"
+
+[scripts.run.test]
+command = "mix test"
+icon = "test-tube"
+
+[scripts.run.precommit]
+command = "mix precommit"
+icon = "wrench"

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Console LiveView"
+  short_description: "Build and test the private Console UI"
+  default_prompt: "Use $console-liveview to implement a Console LiveView change with focused interaction tests."

@@ -1,0 +1,8 @@
+{
+  "appService": "umbrella",
+  "healthPath": "/healthz",
+  "serveTarget": "http://127.0.0.1:4001",
+  "networkMode": "service:umbrella",
+  "requiredJobs": ["compile · format · test · coverage · security", "Tailscale lifecycle"],
+  "deploymentBranch": "dokploy-validated"
+}

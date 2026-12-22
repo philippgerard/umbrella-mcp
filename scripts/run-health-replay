@@ -1,0 +1,135 @@
+#!/bin/sh
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage:
+  scripts/run-health-replay \
+    --project-name <compose-project> \
+    --as-of 2026-08-01T12:00:00Z \
+    --timezone Europe/Berlin
+EOF
+}
+
+die() {
+  printf '%s\n' "health replay: $*" >&2
+  exit 1
+}
+
+as_of=""
+timezone=""
+project_name=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --as-of)
+      [ "$#" -ge 2 ] || die "--as-of requires a value"
+      [ -z "$as_of" ] || die "--as-of may be supplied only once"
+      as_of="$2"
+      shift 2
+      ;;
+    --timezone)
+      [ "$#" -ge 2 ] || die "--timezone requires a value"
+      [ -z "$timezone" ] || die "--timezone may be supplied only once"
+      timezone="$2"
+      shift 2
+      ;;
+    --project-name)
+      [ "$#" -ge 2 ] || die "--project-name requires a value"
+      [ -z "$project_name" ] || die "--project-name may be supplied only once"
+      project_name="$2"
+      shift 2
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    *)
+      die "invalid arguments"
+      ;;
+  esac
+done
+
+[ -n "$as_of" ] || die "--as-of is required"
+[ -n "$timezone" ] || die "--timezone is required"
+[ -n "$project_name" ] || die "--project-name is required"
+
+case "$project_name" in
+  [!a-z0-9]*|*[!a-z0-9_-]*) die "--project-name is malformed" ;;
+esac
+
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
+cd "$repo_root"
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "candidate is not a Git worktree"
+
+if [ -n "$(git status --porcelain=v1 --untracked-files=normal)" ]; then
+  die "candidate worktree must be clean"
+fi
+
+revision=$(git rev-parse --verify HEAD) || die "candidate revision is unavailable"
+
+case "$revision" in
+  ""|*[!0-9a-f]*) die "candidate revision is malformed" ;;
+esac
+
+case "${#revision}" in
+  40|64) ;;
+  *) die "candidate revision is malformed" ;;
+esac
+
+export VCS_REF="$revision"
+image_ref="mcp-umbrella-health-replay:$revision"
+
+umbrella_container=$(docker compose -p "$project_name" ps -q umbrella)
+[ -n "$umbrella_container" ] || die "existing umbrella service is unavailable in this Compose project"
+
+umbrella_running=$(docker inspect --format '{{.State.Running}}' "$umbrella_container")
+[ "$umbrella_running" = "true" ] || die "existing umbrella service is not running"
+
+build_context=$(mktemp -d "${TMPDIR:-/tmp}/mcp-health-replay-build.XXXXXX")
+
+cleanup() {
+  build_parent=$(dirname -- "$build_context")
+  build_name=$(basename -- "$build_context")
+
+  case "$build_name" in
+    mcp-health-replay-build.*)
+      [ "$build_parent" != "/" ] || return
+      rm -rf -- "$build_context"
+      ;;
+  esac
+}
+
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+git archive --format=tar "$revision" | tar -xf - -C "$build_context"
+
+docker build \
+  --target health-replay \
+  --build-arg "VCS_REF=$revision" \
+  --tag "$image_ref" \
+  "$build_context"
+
+[ "$(git rev-parse --verify HEAD)" = "$revision" ] || die "candidate revision changed during build"
+
+if [ -n "$(git status --porcelain=v1 --untracked-files=normal)" ]; then
+  die "candidate worktree changed during build"
+fi
+
+image_id=$(docker image inspect --format '{{.Id}}' "$image_ref")
+[ -n "$image_id" ] || die "candidate image is unavailable"
+
+image_revision=$(
+  docker image inspect \
+    --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
+    "$image_ref"
+)
+
+[ "$image_revision" = "$revision" ] || die "candidate image revision mismatch"
+
+docker compose -p "$project_name" --profile health-replay run --rm --no-deps health-replay \
+  --as-of "$as_of" \
+  --timezone "$timezone"

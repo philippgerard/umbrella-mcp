@@ -1,0 +1,11 @@
+
+XSS.Raw: XSS,lib/mcp_web/live/console/requests_live.ex:319,1D0E011
+XSS.SendResp: XSS in `send_resp`,lib/mcp_web/controllers/oauth/provider_controller.ex:126,7FAFD17
+Config.CSP: Missing Content-Security-Policy,lib/mcp_web/router.ex:21,4A3BA25
+XSS.Raw: XSS,lib/mcp_web/live/console/requests_live.ex:223,5687972
+Traversal.FileModule: Directory Traversal in `File.read`,lib/mcp_web/controllers/upload_image_controller.ex:58,5EB034
+Config.CSP: Missing Content-Security-Policy,lib/mcp_web/console_router.ex:13,3F23C11
+XSS.SendResp: XSS in `send_resp`,lib/mcp_web/controllers/oauth/parqet_controller.ex:62,8C8076
+XSS.SendResp: XSS in `send_resp`,lib/mcp_web/controllers/console/inspector_unlock_controller.ex:85,496C6B0
+XSS.SendResp: XSS in `send_resp`,lib/mcp_web/controllers/console/inspector_unlock_controller.ex:91,63EC8C5
+XSS.SendResp: XSS in `send_resp`,lib/mcp_web/controllers/console/session_controller.ex:125,65E2DBA

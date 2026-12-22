@@ -1,0 +1,40 @@
+#!/bin/sh
+# Regenerate apps/mcp/priv/data/iata_airports.tsv from OurAirports (public domain).
+# Columns: IATA code, latitude, longitude, ISO country code, airport name.
+# Closed airports keep a code only when exactly one of them lists it as a
+# keyword and no open airport holds it (TXL, SXF), because historical calendar
+# events still name them.
+set -eu
+
+out="${1:-apps/mcp/priv/data/iata_airports.tsv}"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+curl -sSfL -o "$tmp/airports.csv" https://davidmegginson.github.io/ourairports-data/airports.csv
+
+python3 -I - "$tmp/airports.csv" "$out" <<'PY'
+import collections, csv, re, sys
+
+rows = list(csv.DictReader(open(sys.argv[1], encoding="utf-8")))
+clean = lambda s: " ".join(s.split())
+entries = {}
+for r in rows:
+    code = r["iata_code"].strip()
+    if re.fullmatch(r"[A-Z]{3}", code) and r["type"] != "closed":
+        entries[code] = r
+
+claims = collections.defaultdict(list)
+for r in rows:
+    if r["type"] == "closed" and not r["iata_code"].strip():
+        for keyword in re.split(r"\s*,\s*", r["keywords"]):
+            if re.fullmatch(r"[A-Z]{3}", keyword) and keyword not in entries:
+                claims[keyword].append(r)
+entries.update({code: found[0] for code, found in claims.items() if len(found) == 1})
+
+with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as out:
+    for code in sorted(entries):
+        r = entries[code]
+        lat, lon = float(r["latitude_deg"]), float(r["longitude_deg"])
+        out.write(f"{code}\t{lat:.4f}\t{lon:.4f}\t{r['iso_country'].strip()}\t{clean(r['name'])}\n")
+PY
+echo "wrote $(wc -l < "$out" | tr -d ' ') airports to $out"

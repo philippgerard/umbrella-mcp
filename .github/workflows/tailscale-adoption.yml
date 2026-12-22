@@ -1,0 +1,39 @@
+name: Adopt validated Tailscale image
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+concurrency:
+  group: tailscale-adoption-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.actor.login }}-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  # Merging the pin is part of the deployment automation, so it follows the same
+  # opt-in as the deploy job in ci.yml. A repository that does not deploy leaves
+  # the Dependabot pull request for a person to review.
+  adopt:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      (vars.DEPLOY_ENABLED == 'true' || vars.DOKPLOY_COMPOSE_ID != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: write
+    steps:
+      # workflow_run's SHA is trusted default-branch code, never PR code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Merge only the validated stable image and dispatch fresh main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/tailscale/github.mjs
