@@ -150,7 +150,7 @@ defmodule McpWeb.Console.Components do
         <span><span class="k">/</span> filter tools</span>
         <span><span class="k">enter</span> select</span>
         <span><span class="k">q</span> exit</span>
-        <span class="tail">phoenix framework · mcp-umbrella</span>
+        <span class="tail">phoenix framework · umbrella-mcp</span>
       </footer>
     </div>
     """

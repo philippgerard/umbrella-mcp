@@ -1,6 +1,6 @@
 # Contributing
 
-mcp_umbrella is one person's self-hosted system, published as-is. It is built
+umbrella-mcp is one person's self-hosted system, published as-is. It is built
 for a single owner and is not a general-purpose product, so the bar for adding
 features is whether the maintainer needs them. That shapes how contributions
 work here.

@@ -1,6 +1,6 @@
-# mcp_umbrella
+# umbrella-mcp
 
-`mcp_umbrella` is a single-user Elixir/Phoenix umbrella that exposes one
+`umbrella-mcp` is a single-user Elixir/Phoenix umbrella that exposes one
 OAuth-gated Model Context Protocol endpoint and one private-network operations
 Console. Its integrations are implemented as bounded contexts inside one BEAM
 node, with shared authorization, approvals, secrets, auditing, background jobs,

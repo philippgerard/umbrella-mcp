@@ -1,6 +1,6 @@
 # Security policy
 
-mcp_umbrella stores credentials and personal health, financial, and
+umbrella-mcp stores credentials and personal health, financial, and
 communication data for its operator. Please report security problems privately.
 
 ## Reporting a vulnerability

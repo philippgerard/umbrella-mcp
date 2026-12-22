@@ -175,7 +175,7 @@ ${FOOTER}`;
 
 const HEADER = `# Third-party licences
 
-mcp_umbrella is licensed under the Apache License, Version 2.0 (see \`LICENSE\`
+umbrella-mcp is licensed under the Apache License, Version 2.0 (see \`LICENSE\`
 and \`NOTICE\`). It depends on, and in a few places includes, software and data
 from other projects. This file lists them with their licences.
 

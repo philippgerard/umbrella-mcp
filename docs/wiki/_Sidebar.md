@@ -1,4 +1,4 @@
-**mcp_umbrella**
+**umbrella-mcp**
 
 - [Home](Home)
 - [Getting Started](Getting-Started)

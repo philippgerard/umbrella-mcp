@@ -2,7 +2,7 @@
 
 ## System overview
 
-<code>mcp_umbrella</code> is a two-application Phoenix umbrella:
+<code>umbrella-mcp</code> is a two-application Phoenix umbrella:
 
 ~~~text
 apps/

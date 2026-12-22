@@ -1,4 +1,4 @@
-# Working in mcp_umbrella — agent guide
+# Working in umbrella-mcp — agent guide
 
 Read **README.md** before editing. This file contains the repository-wide
 invariants that must always be in context. Detailed task workflows and hard-won
@@ -7,6 +7,9 @@ trigger applies.
 
 ## Ground rules
 
+- **Project name:** the project is called `umbrella-mcp`. Identifiers in code and
+  data keep the earlier `mcp-umbrella` spelling (calendar UIDs, client names,
+  User-Agent strings, bundle and image names); do not rename them.
 - **Codex checkout policy:** Codex tasks may use repository shell commands and
   file edits from either **Local** or a Git worktree. When Codex creates a
   worktree, `.codex/environments/environment.toml` runs `mix setup`
